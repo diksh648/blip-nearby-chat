@@ -1,6 +1,6 @@
 # Blip — nearby chat
 
-Blip is a mobile app for chatting with people nearby. You can make an account, see nearby people on a radar, send a chat request, accept requests, and chat with text, images and voice notes.
+Blip is a mobile app for chatting with real people nearby. You make an account, see nearby Blip phones on a radar, send a chat request, accept requests, and chat with text, images and voice notes. It uses your phone's Bluetooth directly. No internet, Wi-Fi, server or chatbot is used.
 
 ## Download the Android APK
 
@@ -10,15 +10,16 @@ Blip is a mobile app for chatting with people nearby. You can make an account, s
 
 The APK is a debug build, signed with the Android debug key. It is fine for testing and sharing. A Play Store release needs its own signing key.
 
-## What is simulated
+## How nearby chat works
 
-This version cannot do real Bluetooth discovery. In the app:
-
-- 5 nearby people are simulated.
-- A sent request is accepted automatically after about 2 seconds.
-- Simulated people send replies.
-
-Real Bluetooth discovery needs a native Android Bluetooth layer.
+- Both phones need Android 8.0 or newer, the Blip app open, and Bluetooth on.
+- Both phones need to be within about 10 metres.
+- When a phone opens the radar for the first time, Android asks to allow nearby devices and to make the phone visible. Tap Allow on both phones.
+- On Android 11 and older, Bluetooth scanning needs the location permission and location turned on. Blip does not use your location for anything else.
+- Blip changes your phone's Bluetooth name to `blip:<your name>` while the radar is on, so other Blip phones can list you. It changes the name back when you turn Bluetooth off in the app.
+- Found phones appear on the radar with a distance estimate from the Bluetooth signal. Tap a phone to send a request. The other person gets a notification and can accept or decline.
+- After they accept, the chat opens. Text, photos and voice notes are sent directly over Bluetooth. Each message shows "Not sent" if the other phone cannot be reached.
+- In a normal web browser, nearby phones cannot be found. The web preview only shows the screens.
 
 ## Run the web app
 
@@ -27,7 +28,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3001`.
+Open `http://localhost:3001`. The web version cannot use Bluetooth; use the Android app for real nearby chat.
 
 ## Build the web app
 
@@ -39,7 +40,7 @@ The web app is a PWA. It also opens offline after the first load.
 
 ## Build the Android app
 
-The Android project is in `android/` and uses Capacitor.
+The Android project is in `android/` and uses Capacitor. The native Bluetooth code is in `android/app/src/main/java/com/blip/nearbychat/BluetoothChatPlugin.java`.
 
 The easiest way is to push to `main`. The [Build Android APK](.github/workflows/android-apk.yml) workflow then builds the APK and attaches it to the `v1.0.0` release.
 
@@ -58,8 +59,8 @@ The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. You c
 
 ## Project layout
 
-- `src/` — React app (screens, state, storage).
+- `src/` — React app (screens, state, storage) and `src/bluetooth.ts` (bridge to the native Bluetooth code).
 - `public/` — manifest, offline service worker, and generated icons.
 - `scripts/make_assets.py` — draws the PWA icons, Android launcher icons and splash screens.
-- `android/` — Capacitor Android project.
+- `android/` — Capacitor Android project with the native Bluetooth plugin.
 - `.github/workflows/` — GitHub Actions workflow that builds and publishes the APK.

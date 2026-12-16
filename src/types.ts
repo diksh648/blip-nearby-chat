@@ -18,7 +18,7 @@ export interface NearbyPerson {
   distance: number;
   angle: number;
   radius: number;
-  greeting: string;
+  seenAt: number;
 }
 
 export type MessageKind = 'text' | 'image' | 'audio';
@@ -31,6 +31,7 @@ export interface Message {
   media?: string;
   duration?: number;
   createdAt: number;
+  status?: 'sending' | 'sent' | 'failed';
 }
 
 export interface Conversation {
@@ -51,14 +52,6 @@ export interface OutgoingRequest {
   id: string;
   personId: string;
   createdAt: number;
-  acceptAt: number;
-}
-
-export interface PendingReply {
-  id: string;
-  conversationId: string;
-  dueAt: number;
-  text: string;
 }
 
 export type NotificationKind = 'request' | 'accepted' | 'message';
@@ -74,14 +67,15 @@ export interface AppNotification {
 }
 
 export interface AppState {
-  version: 1;
+  version: 2;
   account: Account;
   bluetoothOn: boolean;
+  /** Phones seen on the radar or met over Bluetooth, keyed by their Bluetooth address. */
+  people: Record<string, NearbyPerson>;
   requestsIn: IncomingRequest[];
   requestsOut: OutgoingRequest[];
   conversations: Conversation[];
   notifications: AppNotification[];
-  pendingReplies: PendingReply[];
   createdAt: number;
 }
 

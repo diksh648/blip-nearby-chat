@@ -64,6 +64,25 @@ export function personFor(conversation: Conversation, people: Record<string, Nea
   return people[conversation.personId];
 }
 
+export function hashOf(value: string): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) hash = (hash * 31 + value.charCodeAt(i)) % 9973;
+  return hash;
+}
+
+/** Stable avatar colour for a phone, so the same person keeps the same colour. */
+export function colorForId(id: string, palette: string[]): string {
+  return palette[hashOf(id) % palette.length];
+}
+
+export function angleForId(id: string): number {
+  return (hashOf(id) * 137) % 360 - 180;
+}
+
+export function radiusForId(id: string): number {
+  return 0.35 + (hashOf(`r:${id}`) % 50) / 100;
+}
+
 export function barHeights(seed: string): number[] {
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) % 9973;
