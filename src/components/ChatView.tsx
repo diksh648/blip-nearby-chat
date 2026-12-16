@@ -24,7 +24,6 @@ import { Avatar } from './Avatar';
 interface ChatViewProps {
   conversation: Conversation;
   person: NearbyPerson;
-  isTyping: boolean;
   onBack: () => void;
   onSend: (payload: NewMessagePayload) => void;
   onNotify: (text: string, icon?: ToastIcon) => void;
@@ -155,13 +154,18 @@ function MessageBubble({ message }: { message: Message }) {
           <AudioPlayer src={message.media} duration={message.duration ?? 0} messageId={message.id} />
         )}
         {message.kind === 'text' && <p className="message-text">{message.text}</p>}
+        {message.status === 'failed' && (
+          <span style={{ display: 'block', marginTop: 2, fontSize: 10.5, fontWeight: 600, color: '#ff8a6a' }}>
+            Not sent
+          </span>
+        )}
         <span className="message-time">{formatClock(message.createdAt)}</span>
       </div>
     </div>
   );
 }
 
-export function ChatView({ conversation, person, isTyping, onBack, onSend, onNotify }: ChatViewProps) {
+export function ChatView({ conversation, person, onBack, onSend, onNotify }: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [busyImage, setBusyImage] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -183,7 +187,7 @@ export function ChatView({ conversation, person, isTyping, onBack, onSend, onNot
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: messageCount > 1 ? 'smooth' : 'auto', block: 'end' });
-  }, [messageCount, isTyping]);
+  }, [messageCount]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -333,7 +337,7 @@ export function ChatView({ conversation, person, isTyping, onBack, onSend, onNot
         <div className="chat-head-info">
           <strong>{person.name}</strong>
           <span>
-            <i className="live-dot" /> Nearby · {person.distance} m
+            <i className="live-dot" /> Bluetooth chat · about {person.distance} m
           </span>
         </div>
         <span className="chat-head-badge" role="img" aria-label="Nearby Bluetooth chat">
@@ -349,7 +353,8 @@ export function ChatView({ conversation, person, isTyping, onBack, onSend, onNot
               You&apos;re connected<span className="coral">.</span>
             </h3>
             <p>
-              Say hi to {first}. Send a message, a photo, or a voice note — it all works right here.
+              Say hi to {first}. Messages, photos and voice notes go straight to their phone over Bluetooth. Stay
+              within about 10 m.
             </p>
             <div className="icebreakers">
               {[`Hey ${first} 👋`, 'What are you up to?', 'Any good coffee nearby?'].map((text) => (
@@ -367,17 +372,6 @@ export function ChatView({ conversation, person, isTyping, onBack, onSend, onNot
           <MessageBubble key={message.id} message={message} />
         ))}
 
-        {isTyping && (
-          <div className="message-row theirs">
-            <div className="message theirs typing-bubble" aria-label={`${first} is typing`}>
-              <span className="typing-dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-            </div>
-          </div>
-        )}
         <div ref={endRef} className="chat-end" />
       </div>
 

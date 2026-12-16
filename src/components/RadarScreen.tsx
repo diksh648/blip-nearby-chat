@@ -9,7 +9,6 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { PEOPLE } from '../data';
 import type { Account, Conversation, IncomingRequest, NearbyPerson, OutgoingRequest } from '../types';
 import { firstNameOf } from '../utils';
 import { Avatar } from './Avatar';
@@ -33,12 +32,29 @@ export function relationFor(
 
 interface RadarArtProps {
   account: Account;
+  supported: boolean;
   bluetoothOn: boolean;
+  people: NearbyPerson[];
   getRelation: (personId: string) => PersonRelation;
   onPick: (personId: string) => void;
 }
 
-export function RadarArt({ account, bluetoothOn, getRelation, onPick }: RadarArtProps) {
+export function RadarArt({ account, supported, bluetoothOn, people, getRelation, onPick }: RadarArtProps) {
+  if (!supported) {
+    return (
+      <div className="radar radar-disabled" aria-label="Bluetooth radar needs the Android app">
+        <div className="radar-off">
+          <span className="radar-off-icon">
+            <BluetoothOff size={26} />
+          </span>
+          <strong>Bluetooth is on your phone</strong>
+          <p>A web browser cannot see nearby phones.</p>
+          <span className="radar-off-note">Install the Blip Android app on both phones.</span>
+        </div>
+      </div>
+    );
+  }
+
   if (!bluetoothOn) {
     return (
       <div className="radar radar-disabled" aria-label="Radar paused because Bluetooth is off">
@@ -63,7 +79,7 @@ export function RadarArt({ account, bluetoothOn, getRelation, onPick }: RadarArt
       <div className="radar-axis radar-axis-v" />
       <div className="radar-sweep" />
       <span className="radar-label radar-label-tl">SCANNING</span>
-      <span className="radar-label radar-label-br">100 m</span>
+      <span className="radar-label radar-label-br">~10 m</span>
 
       <div className="radar-me">
         <div className="radar-me-avatar">
@@ -72,7 +88,7 @@ export function RadarArt({ account, bluetoothOn, getRelation, onPick }: RadarArt
         <span className="radar-me-tag">You</span>
       </div>
 
-      {PEOPLE.map((person) => {
+      {people.map((person) => {
         const angle = (person.angle * Math.PI) / 180;
         const left = 50 + Math.cos(angle) * person.radius * 42;
         const top = 50 + Math.sin(angle) * person.radius * 42;
@@ -84,7 +100,7 @@ export function RadarArt({ account, bluetoothOn, getRelation, onPick }: RadarArt
             className={`blip blip-${relation}`}
             style={{ left: `${left}%`, top: `${top}%` }}
             onClick={() => onPick(person.id)}
-            aria-label={`${person.name}, ${person.distance} meters away${relation === 'incoming' ? ', wants to chat' : ''}`}
+            aria-label={`${person.name}, about ${person.distance} meters away${relation === 'incoming' ? ', wants to chat' : ''}`}
           >
             <span className="blip-avatar">
               <Avatar name={person.name} color={person.color} size={40} ring />
@@ -104,7 +120,9 @@ export function RadarArt({ account, bluetoothOn, getRelation, onPick }: RadarArt
 
 interface RadarScreenProps {
   account: Account;
+  supported: boolean;
   bluetoothOn: boolean;
+  people: NearbyPerson[];
   requestsIn: IncomingRequest[];
   requestsOut: OutgoingRequest[];
   conversations: Conversation[];
@@ -122,7 +140,9 @@ const RELATION_LABEL: Record<PersonRelation, string> = {
 
 export function RadarScreen({
   account,
+  supported,
   bluetoothOn,
+  people,
   requestsIn,
   requestsOut,
   conversations,
@@ -132,6 +152,17 @@ export function RadarScreen({
 }: RadarScreenProps) {
   const getRelation = (personId: string) => relationFor(personId, requestsIn, requestsOut, conversations).relation;
   const incomingCount = requestsIn.length;
+
+  let subText: string;
+  if (!supported) {
+    subText = 'Bluetooth nearby chat works in the Android app. Open Blip on two Android phones near each other.';
+  } else if (!bluetoothOn) {
+    subText = 'Bluetooth is off. Turn it on to start finding people.';
+  } else if (people.length === 0) {
+    subText = 'Looking for nearby Blip phones. Ask the other person to open Blip and turn Bluetooth on.';
+  } else {
+    subText = `${people.length} ${people.length === 1 ? 'phone is' : 'phones are'} nearby. Tap someone to say hi.`;
+  }
 
   return (
     <div className="screen-scroll radar-screen">
@@ -145,33 +176,43 @@ export function RadarScreen({
         </div>
         <button
           type="button"
-          className={`bt-toggle ${bluetoothOn ? 'on' : ''}`}
+          className={`bt-toggle ${bluetoothOn && supported ? 'on' : ''}`}
           onClick={onToggleBluetooth}
-          aria-pressed={bluetoothOn}
+          disabled={!supported}
+          aria-pressed={bluetoothOn && supported}
           aria-label={bluetoothOn ? 'Turn Bluetooth off' : 'Turn Bluetooth on'}
         >
           <Bluetooth size={15} strokeWidth={2.5} />
-          {bluetoothOn ? 'On' : 'Off'}
+          {bluetoothOn && supported ? 'On' : 'Off'}
         </button>
       </div>
-      <p className="page-sub radar-sub">
-        {bluetoothOn
-          ? `${PEOPLE.length} people are within 100 m of you. Tap someone to say hi.`
-          : 'Bluetooth is off. Turn it on to start finding people.'}
-      </p>
+      <p className="page-sub radar-sub">{subText}</p>
 
-      <RadarArt account={account} bluetoothOn={bluetoothOn} getRelation={getRelation} onPick={onOpenPerson} />
+      <RadarArt
+        account={account}
+        supported={supported}
+        bluetoothOn={bluetoothOn}
+        people={people}
+        getRelation={getRelation}
+        onPick={onOpenPerson}
+      />
 
       <div className="radar-legend">
-        {bluetoothOn ? (
+        {supported && bluetoothOn ? (
           <span className="legend-scan">
             <i className="live-dot" /> Scanning nearby
           </span>
         ) : (
           <span className="legend-scan legend-off">Not scanning</span>
         )}
-        <span>100 m range</span>
+        <span>Bluetooth range</span>
       </div>
+
+      {supported && bluetoothOn && (
+        <p style={{ margin: '-6px 0 14px', fontSize: 11.5, lineHeight: 1.45, textAlign: 'center', opacity: 0.7 }}>
+          If Android asks to make your phone visible, tap Allow. Keep this screen open.
+        </p>
+      )}
 
       {incomingCount > 0 && (
         <button type="button" className="incoming-banner" onClick={onOpenRequests}>
@@ -192,12 +233,27 @@ export function RadarScreen({
 
       <div className="section-heading">
         <h3>People around you</h3>
-        <span className="count-pill">{bluetoothOn ? PEOPLE.length : 0}</span>
+        <span className="count-pill">{supported && bluetoothOn ? people.length : 0}</span>
       </div>
 
-      {bluetoothOn ? (
+      {!supported ? (
+        <div className="people-empty">
+          <BluetoothOff size={20} />
+          <p>No nearby phones in a browser. Use the Blip Android app for real Bluetooth chat.</p>
+        </div>
+      ) : !bluetoothOn ? (
+        <div className="people-empty">
+          <BluetoothOff size={20} />
+          <p>No one to show while Bluetooth is off.</p>
+        </div>
+      ) : people.length === 0 ? (
+        <div className="people-empty">
+          <Bluetooth size={20} />
+          <p>No one found yet. Both phones need Blip open, Bluetooth on, and to be within about 10 m.</p>
+        </div>
+      ) : (
         <div className="people-list">
-          {PEOPLE.map((person) => {
+          {people.map((person) => {
             const relation = getRelation(person.id);
             const shared = person.interests.filter((interest) => account.interests.includes(interest));
             const tags = shared.length > 0 ? shared.slice(0, 2) : person.interests.slice(0, 2);
@@ -217,26 +273,23 @@ export function RadarScreen({
                     )}
                   </span>
                   <span className="person-line">
-                    @{person.handle} · {person.distance} m away
+                    {person.handle ? `@${person.handle} · ` : ''}about {person.distance} m away
                   </span>
-                  <span className="person-tags">
-                    {tags.map((tag) => (
-                      <span key={tag} className={`mini-tag ${shared.includes(tag) ? 'shared' : ''}`}>
-                        {tag}
-                      </span>
-                    ))}
-                    {shared.length > 0 && <span className="shared-hint">shared</span>}
-                  </span>
+                  {tags.length > 0 && (
+                    <span className="person-tags">
+                      {tags.map((tag) => (
+                        <span key={tag} className={`mini-tag ${shared.includes(tag) ? 'shared' : ''}`}>
+                          {tag}
+                        </span>
+                      ))}
+                      {shared.length > 0 && <span className="shared-hint">shared</span>}
+                    </span>
+                  )}
                 </span>
                 <ChevronRight size={17} className="person-chevron" />
               </button>
             );
           })}
-        </div>
-      ) : (
-        <div className="people-empty">
-          <BluetoothOff size={20} />
-          <p>No one to show while Bluetooth is off.</p>
         </div>
       )}
     </div>
@@ -269,6 +322,7 @@ export function PersonSheet({
   onOpenChat,
 }: PersonSheetProps) {
   const shared = person.interests.filter((interest) => account.interests.includes(interest));
+  const known = person.handle.length > 0 || person.bio.length > 0 || person.interests.length > 0;
 
   return (
     <div className="sheet-layer">
@@ -286,22 +340,29 @@ export function PersonSheet({
               {person.name}
               <span className="coral">.</span>
             </h3>
-            <p className="person-handle">@{person.handle}</p>
+            {person.handle && <p className="person-handle">@{person.handle}</p>}
             <span className="distance-pill">
-              <Bluetooth size={12} strokeWidth={2.6} /> {person.distance} m away
+              <Bluetooth size={12} strokeWidth={2.6} /> about {person.distance} m away
             </span>
           </div>
         </div>
 
-        <p className="person-sheet-bio">{person.bio}</p>
+        {person.bio && <p className="person-sheet-bio">{person.bio}</p>}
+        {!known && (
+          <p className="person-sheet-bio">
+            You found this phone over Bluetooth. Send a request to see their profile and start chatting.
+          </p>
+        )}
 
-        <div className="person-sheet-tags">
-          {person.interests.map((interest) => (
-            <span key={interest} className={`tag ${shared.includes(interest) ? 'tag-shared' : ''}`}>
-              {interest}
-            </span>
-          ))}
-        </div>
+        {person.interests.length > 0 && (
+          <div className="person-sheet-tags">
+            {person.interests.map((interest) => (
+              <span key={interest} className={`tag ${shared.includes(interest) ? 'tag-shared' : ''}`}>
+                {interest}
+              </span>
+            ))}
+          </div>
+        )}
 
         {shared.length > 0 && (
           <p className="shared-note">
