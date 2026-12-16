@@ -10,6 +10,13 @@ import {
   WifiOff,
   type LucideIcon,
 } from 'lucide-react';
+import {
+  BluetoothChat,
+  isRealBluetoothAvailable,
+  type BluetoothFrame,
+  type BluetoothStateEvent,
+  type DiscoveredPhone,
+} from './bluetooth';
 import { ChatView } from './components/ChatView';
 import { ChatsScreen } from './components/ChatsScreen';
 import { NotificationsSheet } from './components/NotificationsSheet';
@@ -17,40 +24,66 @@ import { Onboarding, type AccountDraft } from './components/Onboarding';
 import { PersonSheet, RadarScreen, relationFor } from './components/RadarScreen';
 import { ProfileScreen } from './components/ProfileScreen';
 import { RequestsScreen } from './components/RequestsScreen';
-import { PEOPLE, PERSON_MAP, REPLIES } from './data';
+import { AVATAR_COLORS } from './data';
 import type {
   Account,
   AppNotification,
   AppState,
-  Conversation,
   Message,
+  MessageKind,
+  NearbyPerson,
   NewMessagePayload,
-  PendingReply,
   Tab,
   ToastIcon,
   ToastItem,
 } from './types';
-import { firstNameOf, uid } from './utils';
+import { angleForId, colorForId, firstNameOf, radiusForId, uid } from './utils';
 
-const STORAGE_KEY = 'blip.state.v1';
+const STORAGE_KEY = 'blip.state.v2';
+const NEARBY_TTL = 32_000;
+const PALETTE = AVATAR_COLORS.map((color) => color.value);
+
+function errorText(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
+}
+
+function personFromFrame(frame: BluetoothFrame, existing?: NearbyPerson): NearbyPerson {
+  const id = frame.fromMac;
+  return {
+    id,
+    name: frame.name?.trim() || existing?.name || 'Nearby phone',
+    handle: frame.handle || existing?.handle || '',
+    bio: frame.bio || existing?.bio || '',
+    interests: Array.isArray(frame.interests) ? frame.interests.slice(0, 6) : existing?.interests ?? [],
+    color: frame.color || existing?.color || colorForId(id, PALETTE),
+    distance: existing?.distance ?? 10,
+    angle: existing?.angle ?? angleForId(id),
+    radius: existing?.radius ?? radiusForId(id),
+    seenAt: existing?.seenAt ?? Date.now(),
+  };
+}
 
 function loadState(): AppState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AppState> | null;
-    if (!parsed || parsed.version !== 1 || !parsed.account || typeof parsed.account.name !== 'string') {
+    if (!parsed || parsed.version !== 2 || !parsed.account || typeof parsed.account.name !== 'string') {
       return null;
     }
     return {
-      version: 1,
+      version: 2,
       account: parsed.account,
       bluetoothOn: parsed.bluetoothOn ?? true,
+      people: parsed.people ?? {},
       requestsIn: parsed.requestsIn ?? [],
       requestsOut: parsed.requestsOut ?? [],
       conversations: parsed.conversations ?? [],
       notifications: parsed.notifications ?? [],
-      pendingReplies: parsed.pendingReplies ?? [],
       createdAt: parsed.createdAt ?? Date.now(),
     };
   } catch {
@@ -146,6 +179,7 @@ const TOAST_ICONS: Record<ToastIcon, LucideIcon> = {
 };
 
 export default function App() {
+  const native = isRealBluetoothAvailable;
   const [state, setState] = useState<AppState | null>(() => loadState());
   const stateRef = useRef<AppState | null>(state);
   stateRef.current = state;
@@ -158,6 +192,8 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  // Last time each nearby phone answered a Bluetooth scan. Not saved to the phone.
+  const [nearbySeen, setNearbySeen] = useState<Record<string, number>>({});
 
   const toastSeq = useRef(0);
   const warnedStorageRef = useRef(false);
@@ -209,173 +245,283 @@ export default function App() {
     };
   }, [pushToast]);
 
-  // Simulated nearby phones accept requests and answer messages after a short delay.
-  useEffect(() => {
-    if (!signedIn) return;
-
-    const timer = window.setInterval(() => {
+  const setMessageStatus = useCallback(
+    (conversationId: string, messageId: string, status: Message['status']) => {
       const s = stateRef.current;
       if (!s) return;
+      commit({
+        ...s,
+        conversations: s.conversations.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: conversation.messages.map((message) =>
+                  message.id === messageId ? { ...message, status } : message,
+                ),
+              }
+            : conversation,
+        ),
+      });
+    },
+    [commit],
+  );
+
+  // A real nearby phone answered a Bluetooth scan.
+  const onDeviceFound = useCallback(
+    (device: DiscoveredPhone) => {
+      const s = stateRef.current;
+      if (!s || !s.bluetoothOn) return;
       const now = Date.now();
-      let next = s;
-      const alerts: { text: string; icon: ToastIcon }[] = [];
-      const myFirst = firstNameOf(s.account.name);
+      const existing = s.people[device.mac];
+      const person: NearbyPerson = {
+        id: device.mac,
+        name: device.name?.trim() || existing?.name || 'Nearby phone',
+        handle: existing?.handle ?? '',
+        bio: existing?.bio ?? '',
+        interests: existing?.interests ?? [],
+        color: existing?.color ?? colorForId(device.mac, PALETTE),
+        distance: Math.round(device.distance),
+        angle: existing?.angle ?? angleForId(device.mac),
+        radius: existing?.radius ?? radiusForId(device.mac),
+        seenAt: now,
+      };
+      setNearbySeen((current) => ({ ...current, [device.mac]: now }));
+      if (!existing || Math.abs(existing.distance - person.distance) >= 2) {
+        commit({ ...s, people: { ...s.people, [device.mac]: person } });
+      }
+    },
+    [commit],
+  );
 
-      if (next.requestsOut.some((request) => request.acceptAt <= now)) {
-        const due = next.requestsOut.filter((request) => request.acceptAt <= now);
-        let conversations = [...next.conversations];
-        let notifications = [...next.notifications];
+  // A real frame arrived from another phone over Bluetooth.
+  const onFrame = useCallback(
+    (frame: BluetoothFrame) => {
+      const s = stateRef.current;
+      if (!s) return;
+      const mac = frame.fromMac;
+      if (!mac) return;
+      const now = Date.now();
+      const existing = s.people[mac];
+      const person = personFromFrame(frame, existing);
+      const people = { ...s.people, [mac]: person };
 
-        for (const request of due) {
-          const person = PERSON_MAP[request.personId];
-          if (!person) continue;
-          const createdAt = Date.now();
-          const openChatId = activeChatRef.current;
-          const existing = conversations.find((conversation) => conversation.personId === request.personId);
-
-          if (existing) {
-            const message: Message = {
-              id: uid('m'),
-              from: 'them',
-              kind: 'text',
-              text: `Hey ${myFirst}! Thanks for the request 👋`,
-              createdAt,
-            };
-            conversations = conversations.map((conversation) =>
-              conversation.id === existing.id
-                ? {
-                    ...conversation,
-                    messages: [...conversation.messages, message],
-                    unread: conversation.id === openChatId ? 0 : conversation.unread + 1,
-                    lastActivity: createdAt,
-                  }
-                : conversation,
-            );
-          } else {
-            const greeting: Message = {
-              id: uid('m'),
-              from: 'them',
-              kind: 'text',
-              text: person.greeting.replace('{name}', myFirst),
-              createdAt,
-            };
-            const newConversation: Conversation = {
-              id: uid('c'),
-              personId: request.personId,
-              messages: [greeting],
-              unread: 1,
-              lastActivity: createdAt,
-            };
-            conversations = [newConversation, ...conversations];
-          }
-
-          notifications = [
+      if (frame.type === 'request') {
+        const already =
+          s.requestsIn.some((item) => item.personId === mac) ||
+          s.requestsOut.some((item) => item.personId === mac) ||
+          s.conversations.some((item) => item.personId === mac);
+        if (already) {
+          commit({ ...s, people });
+          return;
+        }
+        const createdAt = frame.createdAt && frame.createdAt > 0 ? frame.createdAt : now;
+        commit({
+          ...s,
+          people,
+          requestsIn: [...s.requestsIn, { id: uid('r'), personId: mac, createdAt }],
+          notifications: [
             {
               id: uid('n'),
-              kind: 'accepted',
-              personId: request.personId,
-              title: 'Request accepted',
-              body: `${person.name} accepted your request. Say hi!`,
+              kind: 'request',
+              personId: mac,
+              title: 'New request',
+              body: `${person.name} wants to chat with you.`,
               createdAt,
               read: false,
             },
-            ...notifications,
-          ];
-          alerts.push({ text: `${person.name} accepted your request`, icon: 'check' });
-        }
-
-        next = {
-          ...next,
-          conversations,
-          notifications,
-          requestsOut: next.requestsOut.filter((request) => request.acceptAt > now),
-        };
+            ...s.notifications,
+          ],
+        });
+        pushToast(`${person.name} wants to chat`, 'user');
+        return;
       }
 
-      if (next.pendingReplies.some((reply) => reply.dueAt <= now)) {
-        const dueReplies = next.pendingReplies.filter((reply) => reply.dueAt <= now);
-        let conversations = [...next.conversations];
-        let notifications = [...next.notifications];
+      if (frame.type === 'accept') {
+        const hadRequest = s.requestsOut.some((item) => item.personId === mac);
+        let conversations = s.conversations;
+        let conversation = conversations.find((item) => item.personId === mac);
+        if (!conversation) {
+          if (!hadRequest) {
+            commit({ ...s, people });
+            return;
+          }
+          conversation = { id: uid('c'), personId: mac, messages: [], unread: 0, lastActivity: now };
+          conversations = [conversation, ...conversations];
+        }
+        commit({
+          ...s,
+          people,
+          requestsOut: s.requestsOut.filter((item) => item.personId !== mac),
+          conversations,
+          notifications: [
+            {
+              id: uid('n'),
+              kind: 'accepted',
+              personId: mac,
+              title: 'Request accepted',
+              body: `${person.name} accepted your request. Say hi!`,
+              createdAt: now,
+              read: false,
+            },
+            ...s.notifications,
+          ],
+        });
+        if (hadRequest) pushToast(`${person.name} accepted your request`, 'check');
+        return;
+      }
 
-        for (const reply of dueReplies) {
-          const conversation = conversations.find((item) => item.id === reply.conversationId);
-          if (!conversation) continue;
-          const person = PERSON_MAP[conversation.personId];
-          if (!person) continue;
-          const createdAt = Date.now();
-          const message: Message = {
-            id: uid('m'),
-            from: 'them',
-            kind: 'text',
-            text: reply.text,
-            createdAt,
-          };
-          const isOpen = activeChatRef.current === conversation.id;
+      if (frame.type === 'decline') {
+        if (!s.requestsOut.some((item) => item.personId === mac)) return;
+        commit({ ...s, people, requestsOut: s.requestsOut.filter((item) => item.personId !== mac) });
+        pushToast(`${person.name} declined your request.`, 'info');
+        return;
+      }
 
-          conversations = conversations.map((item) =>
-            item.id === conversation.id
-              ? {
-                  ...item,
-                  messages: [...item.messages, message],
-                  unread: isOpen ? 0 : item.unread + 1,
-                  lastActivity: createdAt,
-                }
-              : item,
-          );
-          notifications = [
+      if (frame.type === 'message') {
+        const kind: MessageKind = frame.kind === 'image' || frame.kind === 'audio' ? frame.kind : 'text';
+        if (kind !== 'text' && !frame.media) return;
+        const createdAt = frame.createdAt && frame.createdAt > 0 ? frame.createdAt : now;
+        let conversations = s.conversations;
+        let conversation = conversations.find((item) => item.personId === mac);
+        if (!conversation) {
+          conversation = { id: uid('c'), personId: mac, messages: [], unread: 0, lastActivity: createdAt };
+          conversations = [conversation, ...conversations];
+        }
+        const message: Message = {
+          id: frame.id || uid('m'),
+          from: 'them',
+          kind,
+          text: kind === 'text' ? frame.text ?? '' : undefined,
+          media: frame.media,
+          duration: frame.duration,
+          createdAt,
+          status: 'sent',
+        };
+        const conversationId = conversation.id;
+        const isOpen = activeChatRef.current === conversationId;
+        const updated = conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: [...item.messages, message],
+                unread: isOpen ? 0 : item.unread + 1,
+                lastActivity: createdAt,
+              }
+            : item,
+        );
+        const preview = kind === 'image' ? '📷 Photo' : kind === 'audio' ? '🎤 Voice message' : message.text ?? '';
+        commit({
+          ...s,
+          people,
+          conversations: updated,
+          notifications: [
             {
               id: uid('n'),
               kind: 'message',
-              personId: conversation.personId,
+              personId: mac,
               title: person.name,
-              body: reply.text,
+              body: preview,
               createdAt,
               read: isOpen,
             },
-            ...notifications,
-          ];
-          if (!isOpen) alerts.push({ text: `New message from ${person.name}`, icon: 'message' });
-        }
-
-        next = {
-          ...next,
-          conversations,
-          notifications,
-          pendingReplies: next.pendingReplies.filter((reply) => reply.dueAt > now),
-        };
+            ...s.notifications,
+          ],
+        });
+        if (!isOpen) pushToast(`New message from ${person.name}`, 'message');
       }
+    },
+    [commit, pushToast],
+  );
 
-      if (next !== s) commit(next);
-      alerts.forEach((alert) => pushToast(alert.text, alert.icon));
-    }, 600);
+  const startRadar = useCallback(() => {
+    const s = stateRef.current;
+    if (!native || !s || !s.bluetoothOn) return;
+    BluetoothChat.startRadar({
+      name: s.account.name,
+      handle: s.account.handle,
+      bio: s.account.bio,
+      interests: s.account.interests,
+      color: s.account.color,
+    }).catch((error: unknown) => {
+      pushToast(errorText(error, 'Could not start Bluetooth scanning.'), 'info');
+    });
+  }, [native, pushToast]);
 
+  const onBluetoothState = useCallback(
+    (event: BluetoothStateEvent) => {
+      if (event.on) {
+        const s = stateRef.current;
+        if (s && s.bluetoothOn) startRadar();
+      } else {
+        setNearbySeen({});
+        pushToast('Bluetooth is off. Turn it on to find people.', 'info');
+      }
+    },
+    [pushToast, startRadar],
+  );
+
+  // Start real Bluetooth scanning when the user is signed in and Bluetooth is on.
+  useEffect(() => {
+    if (!native || !state?.account || !state.bluetoothOn) return;
+    let cancelled = false;
+    const handles: { remove: () => Promise<void> }[] = [];
+    Promise.all([
+      BluetoothChat.addListener('device', onDeviceFound),
+      BluetoothChat.addListener('frame', onFrame),
+      BluetoothChat.addListener('bluetoothState', onBluetoothState),
+    ])
+      .then((added) => {
+        if (cancelled) {
+          added.forEach((item) => {
+            item.remove().catch(() => {});
+          });
+          return;
+        }
+        handles.push(...added);
+        startRadar();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      handles.forEach((item) => {
+        item.remove().catch(() => {});
+      });
+      BluetoothChat.stopRadar().catch(() => {});
+      setNearbySeen({});
+    };
+  }, [native, state?.account, state?.bluetoothOn, onDeviceFound, onFrame, onBluetoothState, startRadar]);
+
+  // Drop phones that we have not seen for a while.
+  useEffect(() => {
+    if (!signedIn) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNearbySeen((current) => {
+        let changed = false;
+        const next: Record<string, number> = {};
+        for (const [mac, seenAt] of Object.entries(current)) {
+          if (now - seenAt <= NEARBY_TTL) next[mac] = seenAt;
+          else changed = true;
+        }
+        return changed ? next : current;
+      });
+    }, 4000);
     return () => window.clearInterval(timer);
-  }, [signedIn, commit, pushToast]);
+  }, [signedIn]);
 
   const createAccount = useCallback(
     (draft: AccountDraft) => {
       const now = Date.now();
       const account: Account = { ...draft, id: uid('u'), createdAt: now };
-      const maya = PEOPLE[0];
       const seeded: AppState = {
-        version: 1,
+        version: 2,
         account,
         bluetoothOn: true,
-        requestsIn: [{ id: uid('r'), personId: maya.id, createdAt: now - 45_000 }],
+        people: {},
+        requestsIn: [],
         requestsOut: [],
         conversations: [],
-        notifications: [
-          {
-            id: uid('n'),
-            kind: 'request',
-            personId: maya.id,
-            title: 'New request',
-            body: `${maya.name} wants to chat with you.`,
-            createdAt: now - 45_000,
-            read: false,
-          },
-        ],
-        pendingReplies: [],
+        notifications: [],
         createdAt: now,
       };
       warnedStorageRef.current = false;
@@ -385,7 +531,7 @@ export default function App() {
       activeChatRef.current = null;
       setSelectedPersonId(null);
       setNotificationsOpen(false);
-      pushToast(`Welcome, ${firstNameOf(account.name)}! Tap someone on the radar to say hi.`, 'info');
+      pushToast(`Welcome, ${firstNameOf(account.name)}!`, 'info');
     },
     [commit, pushToast],
   );
@@ -403,6 +549,7 @@ export default function App() {
     setSelectedPersonId(null);
     setNotificationsOpen(false);
     setToasts([]);
+    setNearbySeen({});
   }, [commit]);
 
   const toggleBluetooth = useCallback(() => {
@@ -414,6 +561,7 @@ export default function App() {
       pushToast('Bluetooth on. Looking for people nearby…', 'info');
     } else {
       setSelectedPersonId(null);
+      setNearbySeen({});
       pushToast('Bluetooth off. You are hidden from nearby people.', 'info');
     }
   }, [commit, pushToast]);
@@ -450,7 +598,7 @@ export default function App() {
     (personId: string) => {
       const s = stateRef.current;
       if (!s || !s.bluetoothOn) return;
-      const person = PERSON_MAP[personId];
+      const person = s.people[personId];
       if (!person) return;
       const existing = relationFor(personId, s.requestsIn, s.requestsOut, s.conversations);
       if (existing.relation !== 'none') {
@@ -458,18 +606,28 @@ export default function App() {
         if (existing.relation === 'chat' && existing.conversationId) openChat(existing.conversationId);
         return;
       }
-      const now = Date.now();
+      if (!native) {
+        pushToast('Bluetooth chat works only in the Android app.', 'info');
+        return;
+      }
+      const requestId = uid('or');
       commit({
         ...s,
-        requestsOut: [
-          ...s.requestsOut,
-          { id: uid('or'), personId, createdAt: now, acceptAt: now + 2400 },
-        ],
+        requestsOut: [...s.requestsOut, { id: requestId, personId, createdAt: Date.now() }],
       });
       setSelectedPersonId(null);
-      pushToast(`Request sent to ${person.name}`, 'user');
+      pushToast(`Sending request to ${person.name}…`, 'user');
+      BluetoothChat.sendRequest({ mac: personId })
+        .then(() => pushToast(`Request sent to ${person.name}`, 'user'))
+        .catch((error: unknown) => {
+          const current = stateRef.current;
+          if (current) {
+            commit({ ...current, requestsOut: current.requestsOut.filter((item) => item.id !== requestId) });
+          }
+          pushToast(errorText(error, 'Could not reach that phone. Move closer and try again.'), 'info');
+        });
     },
-    [commit, openChat, pushToast],
+    [commit, native, openChat, pushToast],
   );
 
   const acceptRequest = useCallback(
@@ -478,46 +636,50 @@ export default function App() {
       if (!s) return;
       const request = s.requestsIn.find((item) => item.id === requestId);
       if (!request) return;
-      const person = PERSON_MAP[request.personId];
+      const person = s.people[request.personId];
       if (!person) return;
-
-      const now = Date.now();
-      let conversations = [...s.conversations];
-      let conversation = conversations.find((item) => item.personId === request.personId);
-      if (!conversation) {
-        conversation = {
-          id: uid('c'),
-          personId: request.personId,
-          messages: [],
-          unread: 0,
-          lastActivity: now,
-        };
-        conversations = [conversation, ...conversations];
+      if (!native) {
+        pushToast('Bluetooth chat works only in the Android app.', 'info');
+        return;
       }
-
-      const relatedIds = new Set(
-        s.requestsIn.filter((item) => item.personId === request.personId).map((item) => item.id),
-      );
-      const notifications = s.notifications.map((notification) =>
-        notification.kind === 'request' && notification.personId === request.personId
-          ? { ...notification, read: true }
-          : notification,
-      );
-
-      commit({
-        ...s,
-        requestsIn: s.requestsIn.filter((item) => !relatedIds.has(item.id)),
-        conversations,
-        notifications,
-      });
-      setTab('chats');
-      setActiveChatId(conversation.id);
-      activeChatRef.current = conversation.id;
-      setNotificationsOpen(false);
-      setSelectedPersonId(null);
-      pushToast(`You and ${person.name} can chat now`, 'check');
+      BluetoothChat.acceptRequest({ mac: request.personId })
+        .then(() => {
+          const current = stateRef.current;
+          if (!current) return;
+          if (!current.requestsIn.some((item) => item.id === requestId)) return;
+          const now = Date.now();
+          let conversations = [...current.conversations];
+          let conversation = conversations.find((item) => item.personId === request.personId);
+          if (!conversation) {
+            conversation = { id: uid('c'), personId: request.personId, messages: [], unread: 0, lastActivity: now };
+            conversations = [conversation, ...conversations];
+          }
+          const relatedIds = new Set(
+            current.requestsIn.filter((item) => item.personId === request.personId).map((item) => item.id),
+          );
+          const notifications = current.notifications.map((notification) =>
+            notification.kind === 'request' && notification.personId === request.personId
+              ? { ...notification, read: true }
+              : notification,
+          );
+          commit({
+            ...current,
+            requestsIn: current.requestsIn.filter((item) => !relatedIds.has(item.id)),
+            conversations,
+            notifications,
+          });
+          setTab('chats');
+          setActiveChatId(conversation.id);
+          activeChatRef.current = conversation.id;
+          setNotificationsOpen(false);
+          setSelectedPersonId(null);
+          pushToast(`You and ${person.name} can chat now`, 'check');
+        })
+        .catch((error: unknown) => {
+          pushToast(errorText(error, 'Could not reach that phone. Move closer and try again.'), 'info');
+        });
     },
-    [commit, pushToast],
+    [commit, native, pushToast],
   );
 
   const declineRequest = useCallback(
@@ -526,6 +688,9 @@ export default function App() {
       if (!s) return;
       const request = s.requestsIn.find((item) => item.id === requestId);
       if (!request) return;
+      if (native) {
+        BluetoothChat.declineRequest({ mac: request.personId }).catch(() => {});
+      }
       commit({
         ...s,
         requestsIn: s.requestsIn.filter((item) => item.id !== requestId),
@@ -538,7 +703,7 @@ export default function App() {
       setSelectedPersonId(null);
       pushToast('Request declined.', 'info');
     },
-    [commit, pushToast],
+    [commit, native, pushToast],
   );
 
   const sendMessage = useCallback(
@@ -547,13 +712,9 @@ export default function App() {
       if (!s) return;
       const conversation = s.conversations.find((item) => item.id === conversationId);
       if (!conversation) return;
-
+      const mac = conversation.personId;
+      const person = s.people[mac];
       const now = Date.now();
-      const mineCount = conversation.messages.filter((message) => message.from === 'me').length;
-      const waitingCount = s.pendingReplies.filter((reply) => reply.conversationId === conversationId).length;
-      const options = REPLIES[payload.kind];
-      const replyText = options[(mineCount + waitingCount) % options.length];
-
       const message: Message = {
         id: uid('m'),
         from: 'me',
@@ -562,14 +723,8 @@ export default function App() {
         media: payload.media,
         duration: payload.duration,
         createdAt: now,
+        status: 'sending',
       };
-      const reply: PendingReply = {
-        id: uid('pr'),
-        conversationId,
-        dueAt: now + 1500 + Math.random() * 500,
-        text: replyText,
-      };
-
       commit({
         ...s,
         conversations: s.conversations.map((item) =>
@@ -577,10 +732,30 @@ export default function App() {
             ? { ...item, messages: [...item.messages, message], unread: 0, lastActivity: now }
             : item,
         ),
-        pendingReplies: [...s.pendingReplies, reply],
       });
+      if (!native) {
+        setMessageStatus(conversationId, message.id, 'failed');
+        return;
+      }
+      BluetoothChat.sendMessage({
+        mac,
+        id: message.id,
+        kind: payload.kind,
+        text: payload.text,
+        media: payload.media,
+        duration: payload.duration,
+        createdAt: now,
+      })
+        .then(() => setMessageStatus(conversationId, message.id, 'sent'))
+        .catch((error: unknown) => {
+          setMessageStatus(conversationId, message.id, 'failed');
+          pushToast(
+            errorText(error, `${person?.name ?? 'That phone'} did not get the message. Move closer and try again.`),
+            'info',
+          );
+        });
     },
-    [commit],
+    [commit, native, pushToast, setMessageStatus],
   );
 
   const pickNotification = useCallback(
@@ -626,15 +801,18 @@ export default function App() {
     activeChatRef.current = null;
   }, []);
 
+  const nearbyPeople = state
+    ? Object.keys(nearbySeen)
+        .map((mac) => state.people[mac])
+        .filter((person): person is NearbyPerson => Boolean(person))
+        .sort((a, b) => a.distance - b.distance)
+    : [];
+
   const activeConversation =
     state && activeChatId ? state.conversations.find((item) => item.id === activeChatId) ?? null : null;
-  const activePerson = activeConversation ? PERSON_MAP[activeConversation.personId] ?? null : null;
-  const isTyping =
-    state && activeConversation
-      ? state.pendingReplies.some((reply) => reply.conversationId === activeConversation.id)
-      : false;
+  const activePerson = activeConversation && state ? state.people[activeConversation.personId] ?? null : null;
 
-  const selectedPerson = selectedPersonId ? PERSON_MAP[selectedPersonId] ?? null : null;
+  const selectedPerson = state && selectedPersonId ? state.people[selectedPersonId] ?? null : null;
   const selectedInfo =
     state && selectedPerson
       ? relationFor(selectedPerson.id, state.requestsIn, state.requestsOut, state.conversations)
@@ -672,7 +850,9 @@ export default function App() {
             <i /> Photo + voice chat
           </span>
         </div>
-        <p className="stage-note">Interactive preview. Nearby phones are simulated in this browser.</p>
+        <p className="stage-note">
+          Real Bluetooth chat works in the Android app. A web browser cannot find nearby phones.
+        </p>
       </aside>
 
       <div className="phone-shell">
@@ -684,7 +864,6 @@ export default function App() {
               key={activeConversation.id}
               conversation={activeConversation}
               person={activePerson}
-              isTyping={isTyping}
               onBack={closeChat}
               onSend={(payload) => sendMessage(activeConversation.id, payload)}
               onNotify={pushToast}
@@ -700,7 +879,9 @@ export default function App() {
                 {tab === 'radar' && (
                   <RadarScreen
                     account={state.account}
+                    supported={native}
                     bluetoothOn={state.bluetoothOn}
+                    people={nearbyPeople}
                     requestsIn={state.requestsIn}
                     requestsOut={state.requestsOut}
                     conversations={state.conversations}
@@ -712,6 +893,7 @@ export default function App() {
                 {tab === 'chats' && (
                   <ChatsScreen
                     conversations={state.conversations}
+                    people={state.people}
                     onOpenChat={openChat}
                     onGoRadar={() => changeTab('radar')}
                   />
@@ -720,6 +902,7 @@ export default function App() {
                   <RequestsScreen
                     requestsIn={state.requestsIn}
                     requestsOut={state.requestsOut}
+                    people={state.people}
                     onAccept={acceptRequest}
                     onDecline={declineRequest}
                     onGoRadar={() => changeTab('radar')}
@@ -729,6 +912,7 @@ export default function App() {
                   <ProfileScreen
                     account={state.account}
                     bluetoothOn={state.bluetoothOn}
+                    supported={native}
                     conversationCount={state.conversations.length}
                     onToggleBluetooth={toggleBluetooth}
                     onSignOut={resetAll}

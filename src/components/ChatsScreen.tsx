@@ -1,16 +1,16 @@
 import { MessageCircle, Radar } from 'lucide-react';
-import { PERSON_MAP } from '../data';
-import type { Conversation } from '../types';
+import type { Conversation, NearbyPerson } from '../types';
 import { formatRelative, previewOf, sortedConversations } from '../utils';
 import { Avatar } from './Avatar';
 
 interface ChatsScreenProps {
   conversations: Conversation[];
+  people: Record<string, NearbyPerson>;
   onOpenChat: (conversationId: string) => void;
   onGoRadar: () => void;
 }
 
-export function ChatsScreen({ conversations, onOpenChat, onGoRadar }: ChatsScreenProps) {
+export function ChatsScreen({ conversations, people, onOpenChat, onGoRadar }: ChatsScreenProps) {
   const ordered = sortedConversations(conversations);
   const totalUnread = conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
 
@@ -23,7 +23,7 @@ export function ChatsScreen({ conversations, onOpenChat, onGoRadar }: ChatsScree
         </h2>
         <p className="page-sub">
           {ordered.length > 0
-            ? `${ordered.length} ${ordered.length === 1 ? 'person' : 'people'} nearby · ${totalUnread} unread`
+            ? `${ordered.length} ${ordered.length === 1 ? 'phone' : 'phones'} · ${totalUnread} unread`
             : 'Your nearby conversations will live here.'}
         </p>
       </div>
@@ -49,7 +49,7 @@ export function ChatsScreen({ conversations, onOpenChat, onGoRadar }: ChatsScree
       ) : (
         <div className="chat-list">
           {ordered.map((conversation) => {
-            const person = PERSON_MAP[conversation.personId];
+            const person = people[conversation.personId];
             if (!person) return null;
             const last = conversation.messages[conversation.messages.length - 1];
             const mine = last?.from === 'me';

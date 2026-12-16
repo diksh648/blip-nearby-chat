@@ -1,12 +1,12 @@
 import { Check, Clock, Inbox, Radar, UserPlus, X } from 'lucide-react';
-import { PERSON_MAP } from '../data';
-import type { IncomingRequest, OutgoingRequest } from '../types';
+import type { IncomingRequest, NearbyPerson, OutgoingRequest } from '../types';
 import { firstNameOf, formatRelative } from '../utils';
 import { Avatar } from './Avatar';
 
 interface RequestsScreenProps {
   requestsIn: IncomingRequest[];
   requestsOut: OutgoingRequest[];
+  people: Record<string, NearbyPerson>;
   onAccept: (requestId: string) => void;
   onDecline: (requestId: string) => void;
   onGoRadar: () => void;
@@ -15,6 +15,7 @@ interface RequestsScreenProps {
 export function RequestsScreen({
   requestsIn,
   requestsOut,
+  people,
   onAccept,
   onDecline,
   onGoRadar,
@@ -67,7 +68,7 @@ export function RequestsScreen({
           ) : (
             <div className="request-list">
               {incoming.map((request) => {
-                const person = PERSON_MAP[request.personId];
+                const person = people[request.personId];
                 if (!person) return null;
                 return (
                   <article key={request.id} className="request-card">
@@ -76,7 +77,7 @@ export function RequestsScreen({
                       <div className="request-person">
                         <strong>{person.name}</strong>
                         <span>
-                          @{person.handle} · {person.distance} m away
+                          {person.handle ? `@${person.handle} · ` : ''}about {person.distance} m away
                         </span>
                       </div>
                       <time>{formatRelative(request.createdAt)}</time>
@@ -117,7 +118,7 @@ export function RequestsScreen({
           ) : (
             <div className="sent-list">
               {outgoing.map((request) => {
-                const person = PERSON_MAP[request.personId];
+                const person = people[request.personId];
                 if (!person) return null;
                 return (
                   <div key={request.id} className="sent-row">
