@@ -59,7 +59,10 @@ export function Onboarding({ onCreate }: OnboardingProps) {
             <br />
             <em>Just around the corner.</em>
           </h1>
-          <p>See who is nearby on your radar, send a wave, and chat for free — even with zero signal.</p>
+          <p>
+            See who is nearby on your radar, send a request, and chat for free — even with zero signal. Both phones
+            need Blip open over Bluetooth.
+          </p>
         </div>
 
         <div className="welcome-orbit" aria-hidden="true">
@@ -69,18 +72,6 @@ export function Onboarding({ onCreate }: OnboardingProps) {
           <div className="orbit-sweep" />
           <div className="orbit-center">
             <Radar size={26} strokeWidth={2.2} />
-          </div>
-          <div className="orbit-person orbit-person-1">
-            <Avatar name="Maya Chen" color="#ff8a6a" size={42} ring />
-            <span>Maya · 12m</span>
-          </div>
-          <div className="orbit-person orbit-person-2">
-            <Avatar name="Priya Nair" color="#c3aef7" size={36} ring />
-            <span>Priya · 38m</span>
-          </div>
-          <div className="orbit-person orbit-person-3">
-            <Avatar name="Jonas Weber" color="#84c9ea" size={34} ring />
-            <span>Jonas · 24m</span>
           </div>
         </div>
 

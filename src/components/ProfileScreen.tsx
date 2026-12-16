@@ -5,6 +5,7 @@ import { Avatar } from './Avatar';
 interface ProfileScreenProps {
   account: Account;
   bluetoothOn: boolean;
+  supported: boolean;
   conversationCount: number;
   onToggleBluetooth: () => void;
   onSignOut: () => void;
@@ -14,6 +15,7 @@ interface ProfileScreenProps {
 export function ProfileScreen({
   account,
   bluetoothOn,
+  supported,
   conversationCount,
   onToggleBluetooth,
   onSignOut,
@@ -61,9 +63,9 @@ export function ProfileScreen({
         </div>
         <div className="stat">
           <strong>
-            100<small>m</small>
+            10<small>m</small>
           </strong>
-          <span>Range</span>
+          <span>Bluetooth range</span>
         </div>
       </div>
 
@@ -74,14 +76,21 @@ export function ProfileScreen({
           </span>
           <span className="setting-text">
             <strong>Bluetooth</strong>
-            <small>{bluetoothOn ? 'Visible and scanning nearby' : 'Hidden from nearby people'}</small>
+            <small>
+              {!supported
+                ? 'Needs the Android app'
+                : bluetoothOn
+                  ? 'Visible and scanning nearby'
+                  : 'Hidden from nearby people'}
+            </small>
           </span>
           <button
             type="button"
             role="switch"
-            aria-checked={bluetoothOn}
+            aria-checked={bluetoothOn && supported}
             aria-label="Bluetooth"
-            className={`switch ${bluetoothOn ? 'on' : ''}`}
+            className={`switch ${bluetoothOn && supported ? 'on' : ''}`}
+            disabled={!supported}
             onClick={onToggleBluetooth}
           >
             <span />
@@ -102,8 +111,9 @@ export function ProfileScreen({
       </section>
 
       <p className="profile-note">
-        This preview simulates nearby phones in your browser. A native phone release would use Bluetooth Low Energy for
-        real discovery and transfer.
+        {supported
+          ? 'Blip uses your phone’s real Bluetooth to find other Blip phones nearby. A phone shows up only when it has Blip open with Bluetooth on.'
+          : 'Bluetooth nearby chat works only in the Android app. This browser cannot find real phones.'}
       </p>
 
       <div className="profile-actions">
