@@ -77,9 +77,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES="Blip for Android with real Bluetooth nearby chat. Download Blip-1.0.0.apk below and install it on both phones. Both phones need Android 8.0 or newer, Bluetooth on, and Blip open. Tap Allow when Android asks to make your phone visible. No internet, Wi-Fi or server is used. In a web browser nearby phones cannot be found. This is a debug-signed build."
           if ! gh release view v1.0.0 > /dev/null 2>&1; then
             gh release create v1.0.0 \
               --title "Blip 1.0.0 (Android APK)" \
-              --notes "Blip for Android. Download Blip-1.0.0.apk below and install it on your phone. Nearby people are simulated in this version. Real Bluetooth discovery needs a native Bluetooth layer."
+              --notes "$NOTES"
+          else
+            gh release edit v1.0.0 --title "Blip 1.0.0 (Android APK)" --notes "$NOTES"
           fi
           gh release upload v1.0.0 release/Blip-1.0.0.apk --clobber
