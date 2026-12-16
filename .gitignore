@@ -1,0 +1,12 @@
+node_modules
+dist
+*.local
+.DS_Store
+
+# Generated, rebuilt by scripts/make_assets.py, npm install, or Android Studio
+package-lock.json
+android/gradlew
+android/gradlew.bat
+android/gradle/wrapper/gradle-wrapper.jar
+android/app/src/main/res/mipmap-*/*.png
+android/app/src/main/res/drawable*/splash.png
